@@ -12,36 +12,11 @@ from urllib.parse import urlparse
 import requests
 from readability import Document
 
-if hasattr(sys.stdout, "reconfigure"):
-    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+from config import BLOCKED_DOMAINS, FETCH_HEADERS, colorize, configure_stdio, get_runtime_config, load_dotenv
 
-REQUEST_TIMEOUT = 12
-MAX_CHARS = 4000
-
-BLOCKED_DOMAINS = {
-    "twitter.com",
-    "x.com",
-    "facebook.com",
-    "instagram.com",
-    "linkedin.com",
-    "reddit.com",
-    "medium.com",
-    "wsj.com",
-    "ft.com",
-    "bloomberg.com",
-    "youtube.com",
-    "youtu.be",
-}
-
-HEADERS = {
-    "User-Agent": (
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-        "AppleWebKit/537.36 (KHTML, like Gecko) "
-        "Chrome/120.0.0.0 Safari/537.36"
-    ),
-    "Accept-Language": "en-US,en;q=0.9",
-}
+configure_stdio()
+load_dotenv()
+CONFIG = get_runtime_config()
 
 
 def domain_for(url: str) -> str:
@@ -70,7 +45,7 @@ def fetch(url: str) -> dict:
         return result
 
     try:
-        response = requests.get(url, timeout=REQUEST_TIMEOUT, headers=HEADERS)
+        response = requests.get(url, timeout=CONFIG.request_timeout, headers=FETCH_HEADERS)
         response.raise_for_status()
     except requests.exceptions.Timeout:
         result["error"] = f"Timeout fetching {url}"
@@ -92,8 +67,8 @@ def fetch(url: str) -> dict:
         result["error"] = f"Readability failed ({exc}); used raw text fallback"
         body = clean_text(response.text)
 
-    result["text"] = body[:MAX_CHARS]
-    if len(body) > MAX_CHARS:
+    result["text"] = body[: CONFIG.max_chars]
+    if len(body) > CONFIG.max_chars:
         result["text"] += "\n[truncated]"
 
     return result
@@ -105,7 +80,8 @@ if __name__ == "__main__":
         sys.exit(1)
 
     fetched = fetch(sys.argv[1])
-    print(f"Title: {fetched['title']}")
-    print(f"Error: {fetched['error']}")
-    print(f"Text ({len(fetched['text'])} chars):")
+    print(f"{colorize('Title:', 'label', CONFIG.color_enabled)} {fetched['title']}")
+    tone = "warn" if fetched["error"] else "ok"
+    print(f"{colorize('Error:', 'label', CONFIG.color_enabled)} {colorize(str(fetched['error']), tone, CONFIG.color_enabled)}")
+    print(f"{colorize('Text', 'label', CONFIG.color_enabled)} ({len(fetched['text'])} chars):")
     print(fetched["text"][:500])

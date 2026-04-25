@@ -47,9 +47,8 @@ stderr. Read stdout as working context, then answer the user in your own words.
 
 The script chooses a synthesis provider with `DOC_RESEARCHER_PROVIDER`.
 
-- `auto`: default. Uses OpenAI if `OPENAI_API_KEY` is set, then Anthropic if
-  `ANTHROPIC_API_KEY` is set.
-- `anthropic`: uses `ANTHROPIC_API_KEY` and `DOC_RESEARCHER_ANTHROPIC_MODEL`.
+- `auto`: default. Uses OpenAI if `OPENAI_API_KEY` is set, otherwise Ollama if
+  `DOC_RESEARCHER_OLLAMA_MODEL` is configured.
 - `openai`: uses `OPENAI_API_KEY`, optional `OPENAI_BASE_URL`, and
   `DOC_RESEARCHER_OPENAI_MODEL`.
 - `ollama`: uses local Ollama at `OLLAMA_BASE_URL` and

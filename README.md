@@ -6,7 +6,7 @@ content, and synthesizes a structured markdown summary for agent use.
 The current implementation is intentionally small:
 - live web search via `ddgs`
 - HTML extraction via `readability-lxml`
-- synthesis via OpenAI, Anthropic, or local Ollama
+- synthesis via OpenAI or local Ollama
 - dependency management via `uv`
 
 ## Current Status

@@ -13,9 +13,20 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlparse, urlunparse
 
-if hasattr(sys.stdout, "reconfigure"):
-    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+from config import (
+    CACHE_PATH,
+    HIGH_SIGNAL_DOMAINS,
+    OFFICIAL_DOC_HINTS,
+    SKILL_DIR,
+    configure_stdio,
+    get_runtime_config,
+    load_dotenv,
+    log,
+)
+
+configure_stdio()
+load_dotenv()
+CONFIG = get_runtime_config()
 
 try:
     from ddgs import DDGS
@@ -29,76 +40,6 @@ except ImportError:
 
 sys.path.insert(0, str(Path(__file__).parent))
 from fetch_extract import domain_for, fetch, is_blocked  # noqa: E402
-
-MAX_SEARCH_RESULTS = 8
-MAX_SOURCES = 6
-MAX_PER_DOMAIN = 2
-MIN_RESULT_SCORE = 1
-MIN_SOURCE_CHARS = 200
-MAX_TOKENS_OUT = 1500
-SYNTHESIS_PROVIDER = os.environ.get("DOC_RESEARCHER_PROVIDER", "auto").strip().lower()
-DEFAULT_ANTHROPIC_MODEL = "claude-sonnet-4-20250514"
-DEFAULT_OPENAI_MODEL = "gpt-5-mini"
-DEFAULT_OLLAMA_MODEL = "llama3.1:8b"
-ANTHROPIC_MODEL = os.environ.get("DOC_RESEARCHER_ANTHROPIC_MODEL", os.environ.get("DOC_RESEARCHER_MODEL", DEFAULT_ANTHROPIC_MODEL))
-OPENAI_MODEL = os.environ.get("DOC_RESEARCHER_OPENAI_MODEL", os.environ.get("DOC_RESEARCHER_MODEL", DEFAULT_OPENAI_MODEL))
-OLLAMA_MODEL = os.environ.get("DOC_RESEARCHER_OLLAMA_MODEL", os.environ.get("DOC_RESEARCHER_MODEL", DEFAULT_OLLAMA_MODEL))
-OPENAI_BASE_URL = os.environ.get("OPENAI_BASE_URL")
-OLLAMA_BASE_URL = os.environ.get("OLLAMA_BASE_URL", "http://localhost:11434").rstrip("/")
-
-SKILL_DIR = Path(__file__).resolve().parent.parent
-CACHE_PATH = Path.home() / ".doc-researcher-last.json"
-
-OFFICIAL_DOC_HINTS = (
-    "docs.",
-    "learn.",
-    "developer.",
-    "dev.",
-    "reference.",
-    "api.",
-)
-
-HIGH_SIGNAL_DOMAINS = {
-    "github.com",
-    "martinfowler.com",
-    "learn.microsoft.com",
-    "docs.microsoft.com",
-    "developer.mozilla.org",
-    "docs.python.org",
-    "nodejs.org",
-    "react.dev",
-    "nextjs.org",
-    "kubernetes.io",
-    "docs.aws.amazon.com",
-    "cloud.google.com",
-}
-
-
-def load_dotenv() -> None:
-    candidates = [
-        Path.cwd() / ".env",
-        SKILL_DIR / ".env",
-        SKILL_DIR.parent / ".env",
-    ]
-    for env_path in candidates:
-        if not env_path.exists():
-            continue
-        try:
-            for raw_line in env_path.read_text(encoding="utf-8").splitlines():
-                line = raw_line.strip()
-                if not line or line.startswith("#") or "=" not in line:
-                    continue
-                name, value = line.split("=", 1)
-                name = name.strip()
-                if not name or name in os.environ:
-                    continue
-                value = value.strip().strip('"').strip("'")
-                os.environ[name] = value
-            print(f"[doc-researcher] Loaded environment from {env_path}", file=sys.stderr)
-            return
-        except Exception as exc:
-            print(f"[doc-researcher] Failed to load {env_path}: {exc}", file=sys.stderr)
-
 
 def normalize_url(url: str) -> str:
     parsed = urlparse(url.strip())
@@ -129,23 +70,23 @@ def result_score(result: dict, query: str) -> int:
 
 
 def search(query: str) -> list[dict]:
-    print(f"[doc-researcher] Searching: {query!r}", file=sys.stderr)
+    log(f"Searching: {query!r}", "info")
     try:
         with DDGS() as ddgs:
-            results = list(ddgs.text(query, max_results=MAX_SEARCH_RESULTS, safesearch="off"))
+            results = list(ddgs.text(query, max_results=CONFIG.max_search_results, safesearch="off"))
     except TypeError:
         with DDGS() as ddgs:
-            results = list(ddgs.text(query, max_results=MAX_SEARCH_RESULTS))
+            results = list(ddgs.text(query, max_results=CONFIG.max_search_results))
     except Exception as exc:
-        print(f"[doc-researcher] Search failed: {exc}", file=sys.stderr)
+        log(f"Search failed: {exc}", "error")
         return []
 
     scored = [(result_score(item, query), item) for item in results]
-    filtered = [item for score, item in scored if score >= MIN_RESULT_SCORE]
+    filtered = [item for score, item in scored if score >= CONFIG.min_result_score]
     filtered.sort(key=lambda item: result_score(item, query), reverse=True)
-    print(
-        f"[doc-researcher] Got {len(results)} search results, kept {len(filtered)} relevant candidates",
-        file=sys.stderr,
+    log(
+        f"Got {len(results)} search results, kept {len(filtered)} relevant candidates",
+        "success" if filtered else "warn",
     )
     return filtered
 
@@ -156,7 +97,7 @@ def fetch_sources(search_results: list[dict]) -> list[dict]:
     domain_counts: dict[str, int] = {}
 
     for raw in search_results:
-        if len(sources) >= MAX_SOURCES:
+        if len(sources) >= CONFIG.max_sources:
             break
 
         url = raw.get("href") or raw.get("url") or ""
@@ -166,31 +107,31 @@ def fetch_sources(search_results: list[dict]) -> list[dict]:
         normalized = normalize_url(url)
         domain = domain_for(url)
         if normalized in seen_urls:
-            print(f"[doc-researcher] Skip duplicate URL: {url}", file=sys.stderr)
+            log(f"Skip duplicate URL: {url}", "dim")
             continue
-        if domain_counts.get(domain, 0) >= MAX_PER_DOMAIN:
-            print(f"[doc-researcher] Skip domain cap: {domain}", file=sys.stderr)
+        if domain_counts.get(domain, 0) >= CONFIG.max_per_domain:
+            log(f"Skip domain cap: {domain}", "dim")
             continue
 
         seen_urls.add(normalized)
-        print(f"[doc-researcher] Fetching: {url}", file=sys.stderr)
+        log(f"Fetching: {url}", "info")
         result = fetch(url)
         result["source_id"] = f"S{len(sources) + 1}"
         result["search_title"] = raw.get("title", "")
         result["search_snippet"] = raw.get("body", "")
 
         if result["error"] and not result["text"]:
-            print(f"[doc-researcher] Skip: {result['error']}", file=sys.stderr)
+            log(f"Skip: {result['error']}", "warn")
             continue
-        if len(result["text"]) < MIN_SOURCE_CHARS:
-            print(f"[doc-researcher] Skip too short: {len(result['text'])} chars", file=sys.stderr)
+        if len(result["text"]) < CONFIG.min_source_chars:
+            log(f"Skip too short: {len(result['text'])} chars", "warn")
             continue
 
         domain_counts[domain] = domain_counts.get(domain, 0) + 1
         sources.append(result)
-        print(f"[doc-researcher] OK [{result['source_id']}]: {len(result['text'])} chars from {domain}", file=sys.stderr)
+        log(f"OK [{result['source_id']}]: {len(result['text'])} chars from {domain}", "success")
 
-    print(f"[doc-researcher] Fetched {len(sources)} usable sources", file=sys.stderr)
+    log(f"Fetched {len(sources)} usable sources", "success" if sources else "warn")
     return sources
 
 
@@ -231,8 +172,8 @@ def provider_error(sources: list[dict], reason: str) -> str:
         "### Summary\n"
         f"Research sources were fetched, but synthesis could not run because {reason}.\n\n"
         "### Gaps / not found\n"
-        "Configure one synthesis backend and retry: `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, "
-        "or `DOC_RESEARCHER_PROVIDER=ollama` with a running Ollama server.\n\n"
+        "Configure one synthesis backend and retry: `OPENAI_API_KEY` or "
+        "`DOC_RESEARCHER_PROVIDER=ollama` with a running Ollama server.\n\n"
         "### Sources consulted\n"
         + "\n".join(
             f"{i}. [{src['source_id']}] {src.get('title') or src['url']} - {src['url']}"
@@ -242,45 +183,15 @@ def provider_error(sources: list[dict], reason: str) -> str:
 
 
 def choose_provider() -> str | None:
-    if SYNTHESIS_PROVIDER in {"anthropic", "openai", "ollama"}:
-        return SYNTHESIS_PROVIDER
-    if SYNTHESIS_PROVIDER != "auto":
+    if CONFIG.synthesis_provider in {"openai", "ollama"}:
+        return CONFIG.synthesis_provider
+    if CONFIG.synthesis_provider != "auto":
         return None
     if os.environ.get("OPENAI_API_KEY"):
         return "openai"
-    if os.environ.get("ANTHROPIC_API_KEY"):
-        return "anthropic"
     if os.environ.get("DOC_RESEARCHER_OLLAMA_MODEL"):
         return "ollama"
     return None
-
-
-def synthesize_with_anthropic(system_prompt: str, user_message: str, sources: list[dict]) -> str:
-    api_key = os.environ.get("ANTHROPIC_API_KEY")
-    if not api_key:
-        return provider_error(sources, "`ANTHROPIC_API_KEY` is not set")
-
-    try:
-        import anthropic
-    except ImportError as exc:
-        return provider_error(sources, f"the Anthropic package is missing: {exc}. Run `uv sync`")
-
-    client = anthropic.Anthropic(api_key=api_key)
-    print(
-        f"[doc-researcher] Calling Anthropic {ANTHROPIC_MODEL} with {len(user_message)} chars of source material",
-        file=sys.stderr,
-    )
-    try:
-        message = client.messages.create(
-            model=ANTHROPIC_MODEL,
-            max_tokens=MAX_TOKENS_OUT,
-            system=system_prompt,
-            messages=[{"role": "user", "content": user_message}],
-        )
-    except anthropic.APIError as exc:
-        return f"### Summary\nAnthropic API error during synthesis: {exc}\n\n### Gaps / not found\nSynthesis failed after sources were fetched."
-
-    return "".join(block.text for block in message.content if getattr(block, "type", "") == "text").strip()
 
 
 def synthesize_with_openai(system_prompt: str, user_message: str, sources: list[dict]) -> str:
@@ -294,35 +205,35 @@ def synthesize_with_openai(system_prompt: str, user_message: str, sources: list[
         return provider_error(sources, f"the OpenAI package is missing: {exc}. Run `uv sync`")
 
     client_kwargs = {"api_key": api_key}
-    if OPENAI_BASE_URL:
-        client_kwargs["base_url"] = OPENAI_BASE_URL
+    if CONFIG.openai_base_url:
+        client_kwargs["base_url"] = CONFIG.openai_base_url
     client = OpenAI(**client_kwargs)
 
-    print(
-        f"[doc-researcher] Calling OpenAI {OPENAI_MODEL} with {len(user_message)} chars of source material",
-        file=sys.stderr,
+    log(
+        f"Calling OpenAI {CONFIG.openai_model} with {len(user_message)} chars of source material",
+        "info",
     )
     try:
-        if OPENAI_MODEL.startswith("gpt-5"):
+        if CONFIG.openai_model.startswith("gpt-5"):
             response = client.responses.create(
-                model=OPENAI_MODEL,
+                model=CONFIG.openai_model,
                 input=[
                     {"role": "system", "content": [{"type": "input_text", "text": system_prompt}]},
                     {"role": "user", "content": [{"type": "input_text", "text": user_message}]},
                 ],
-                max_output_tokens=MAX_TOKENS_OUT,
+                max_output_tokens=CONFIG.max_tokens_out,
                 reasoning={"effort": "minimal"},
                 text={"verbosity": "low"},
             )
             text = getattr(response, "output_text", "") or ""
         else:
             response = client.chat.completions.create(
-                model=OPENAI_MODEL,
+                model=CONFIG.openai_model,
                 messages=[
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": user_message},
                 ],
-                max_completion_tokens=MAX_TOKENS_OUT,
+                max_completion_tokens=CONFIG.max_tokens_out,
             )
             text = response.choices[0].message.content or ""
     except Exception as exc:
@@ -337,21 +248,21 @@ def synthesize_with_ollama(system_prompt: str, user_message: str, sources: list[
     except ImportError as exc:
         return provider_error(sources, f"the Requests package is missing: {exc}. Run `uv sync`")
 
-    print(
-        f"[doc-researcher] Calling Ollama {OLLAMA_MODEL} at {OLLAMA_BASE_URL} with {len(user_message)} chars of source material",
-        file=sys.stderr,
+    log(
+        f"Calling Ollama {CONFIG.ollama_model} at {CONFIG.ollama_base_url} with {len(user_message)} chars of source material",
+        "info",
     )
     try:
         response = requests.post(
-            f"{OLLAMA_BASE_URL}/api/chat",
+            f"{CONFIG.ollama_base_url}/api/chat",
             json={
-                "model": OLLAMA_MODEL,
+                "model": CONFIG.ollama_model,
                 "messages": [
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": user_message},
                 ],
                 "stream": False,
-                "options": {"num_predict": MAX_TOKENS_OUT},
+                "options": {"num_predict": CONFIG.max_tokens_out},
             },
             timeout=180,
         )
@@ -360,7 +271,7 @@ def synthesize_with_ollama(system_prompt: str, user_message: str, sources: list[
         return (
             f"### Summary\nOllama synthesis failed: {exc}\n\n"
             "### Gaps / not found\n"
-            f"Ensure Ollama is running, the `{OLLAMA_MODEL}` model is pulled, and `{OLLAMA_BASE_URL}` is reachable."
+            f"Ensure Ollama is running, the `{CONFIG.ollama_model}` model is pulled, and `{CONFIG.ollama_base_url}` is reachable."
         )
 
     payload = response.json()
@@ -372,21 +283,19 @@ def synthesize(query: str, sources: list[dict]) -> str:
     if not provider:
         return (
             provider_error(sources, "no synthesis provider is configured")
-            if SYNTHESIS_PROVIDER == "auto"
-            else provider_error(sources, f"`DOC_RESEARCHER_PROVIDER={SYNTHESIS_PROVIDER}` is not supported")
+            if CONFIG.synthesis_provider == "auto"
+            else provider_error(sources, f"`DOC_RESEARCHER_PROVIDER={CONFIG.synthesis_provider}` is not supported")
         )
 
     system_prompt = load_system_prompt()
     user_message = build_user_message(query, sources)
 
-    if provider == "anthropic":
-        text = synthesize_with_anthropic(system_prompt, user_message, sources)
-    elif provider == "openai":
+    if provider == "openai":
         text = synthesize_with_openai(system_prompt, user_message, sources)
     else:
         text = synthesize_with_ollama(system_prompt, user_message, sources)
 
-    print(f"[doc-researcher] Synthesis complete: {len(text)} chars", file=sys.stderr)
+    log(f"Synthesis complete: {len(text)} chars", "success")
     return text
 
 
@@ -409,14 +318,12 @@ def save_cache(query: str, summary: str, sources: list[dict]) -> None:
     }
     try:
         CACHE_PATH.write_text(json.dumps(cache, ensure_ascii=False, indent=2), encoding="utf-8")
-        print(f"[doc-researcher] Cache saved to {CACHE_PATH}", file=sys.stderr)
+        log(f"Cache saved to {CACHE_PATH}", "success")
     except Exception as exc:
-        print(f"[doc-researcher] Cache write failed: {exc}", file=sys.stderr)
+        log(f"Cache write failed: {exc}", "warn")
 
 
 def main() -> int:
-    load_dotenv()
-
     if len(sys.argv) < 2:
         print('Usage: research.py "<query>"', file=sys.stderr)
         return 1
