@@ -1,0 +1,12 @@
+[project]
+name = "doc-researcher"
+version = "0.1.0"
+description = "A lightweight skill for source-grounded technical research synthesis."
+requires-python = ">=3.10"
+dependencies = [
+    "anthropic>=0.96.0",
+    "ddgs>=9.14.1",
+    "openai>=2.0.0",
+    "readability-lxml>=0.8.4.1",
+    "requests>=2.33.1",
+]
