@@ -36,6 +36,7 @@ Validated so far:
     ├── uv.lock
     └── scripts/
         ├── fetch_extract.py
+        ├── render.py
         └── research.py
 ```
 
@@ -59,6 +60,12 @@ uv sync --project doc-researcher
 
 ```powershell
 uv run --project doc-researcher python doc-researcher/scripts/research.py "strangler fig pattern .NET migration"
+```
+
+5. Render the latest cached run into an HTML source explorer:
+
+```powershell
+uv run --project doc-researcher python doc-researcher/scripts/render.py
 ```
 
 ## Backends
@@ -102,6 +109,7 @@ For a given technical query, the pipeline:
 4. labels sources as `[S1]`, `[S2]`, etc.
 5. sends the collected material to the selected synthesis backend
 6. prints a structured markdown research summary to stdout
+7. optionally renders the cached result into a modern HTML page with source links
 
 The summary format includes:
 - `Summary`
@@ -117,6 +125,23 @@ The summary format includes:
 - Search quality is decent but still blog-heavy for some topics.
 - Local Ollama models need a smaller source/text budget than cloud models.
 - The next improvement is cost/performance tuning through simple runtime knobs, not a larger redesign.
+
+## Source Explorer
+
+The renderer reads the latest cache at `~/.doc-researcher-last.json` and writes a
+standalone HTML page to `~/doc-researcher-report.html`.
+
+It includes:
+- the synthesized summary in a readable editorial layout
+- source cards with domain badges
+- captured excerpts/snippets
+- direct links to the original pages
+
+To generate and open it:
+
+```powershell
+uv run --project doc-researcher python doc-researcher/scripts/render.py --open
+```
 
 ## First Commit Scope
 

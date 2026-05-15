@@ -13,6 +13,7 @@ from pathlib import Path
 SCRIPT_DIR = Path(__file__).resolve().parent
 SKILL_DIR = SCRIPT_DIR.parent
 CACHE_PATH = Path.home() / ".doc-researcher-last.json"
+RENDER_OUTPUT_PATH = Path.home() / "doc-researcher-report.html"
 
 OFFICIAL_DOC_HINTS = (
     "docs.",

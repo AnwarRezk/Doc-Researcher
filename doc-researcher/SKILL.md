@@ -61,6 +61,24 @@ DOC_RESEARCHER_PROVIDER=openai uv run --project doc-researcher python doc-resear
 DOC_RESEARCHER_PROVIDER=ollama DOC_RESEARCHER_OLLAMA_MODEL=llama3.1:8b uv run --project doc-researcher python doc-researcher/scripts/research.py "CQRS implementation tradeoffs"
 ```
 
+## Source Page
+
+To turn the latest cached run into a simple modern HTML page with clickable
+source cards:
+
+```bash
+uv run --project doc-researcher python doc-researcher/scripts/render.py
+```
+
+To render and open it in the default browser:
+
+```bash
+uv run --project doc-researcher python doc-researcher/scripts/render.py --open
+```
+
+The page uses the last cache written by `research.py`, displays the synthesized
+summary on the left, and shows source cards with direct links on the right.
+
 ## Answering Rules
 
 - Use the summary as grounding, not as text to paste verbatim.
